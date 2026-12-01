@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import s from "./marketing.module.css";
 import { VIDEOS, type VideoItem } from "./video-data";
 import { SiteHeader, SiteFooter } from "./BrandChrome";
@@ -28,42 +29,65 @@ export function HomePage({ embedded = false }: { embedded?: boolean }) {
 }
 
 const FILTERS = ["Tümü", "Fizik", "Matematik", "Kimya", "Biyoloji", "Rehberlik", "Proje"] as const;
-type Filter = typeof FILTERS[number];
 type Access = "Tümü" | "Ücretsiz" | "Plus";
+const published = VIDEOS.filter(video => video.status === "published");
+const freeCount = published.filter(video => !video.premium).length;
+const plusCount = published.length - freeCount;
+const plannedCount = VIDEOS.length - published.length;
+
 function Thumb({ v, large = false }: { v: VideoItem, large?: boolean }) {
- const image = v.premium ? "" : `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/hqdefault.jpg`;
- return <div className={`${s.thumb} ${large ? s.thumbLarge : ""}`} style={{backgroundImage: v.premium ? "linear-gradient(145deg,#263d63,#0c1c34)" : `linear-gradient(180deg, rgba(4,12,25,.12),rgba(4,12,25,.75)), url("${image}")`}}>
-  {v.premium ? <><span className={s.thumbBlur}/><span className={s.thumbPremium}>✦ PLUS</span><span className={s.thumbLock}>✦</span></> : <span className={s.playBubble}>▶</span>}
-  <span className={s.thumbDuration}>{v.premium ? "YAKINDA" : v.duration}</span>
+ const planned = v.status === "planned";
+ const image = !planned && !v.premium ? `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/hqdefault.jpg` : "";
+ return <div className={`${s.thumb} ${large ? s.thumbLarge : ""}`} style={{backgroundImage: image ? `linear-gradient(180deg, rgba(4,12,25,.12), rgba(4,12,25,.75)), url("${image}")` : "linear-gradient(145deg,#263d63,#0c1c34)"}}>
+  {v.premium && <span className={s.thumbPremium}>✦ PLUS</span>}
+  {!planned && <span className={s.playBubble}>▶</span>}
+  <span className={s.thumbDuration}>{planned ? "YAKINDA" : v.duration}</span>
  </div>
 }
 function VideoCard({ v }: { v: VideoItem }) {
- const content = <><Thumb v={v}/><div className={s.videoBody}><div className={s.videoMeta}><span>{v.branch === "proje" ? "PROJE GELİŞTİRME" : v.branch === "rehberlik" ? "HAZIRLIK & REHBERLİK" : `${v.branch.toLocaleUpperCase("tr-TR")} OLİMPİYATI`}</span><span>{v.premium ? "Plus · Planlandı" : "Ücretsiz · Yayında"}</span></div><h3>{v.title}</h3><div className={s.videoFooter}><span>{v.premium ? "Yakında yayında" : "YouTube'da izle"}</span><Arrow diagonal/></div></div></>;
- return v.premium ? <article className={`${s.videoCard} ${s.plannedCard}`} aria-label={`${v.title}, henüz çekilmemiş Plus video fikri`}>{content}</article> : <a className={s.videoCard} href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}`} rel="noopener noreferrer" target="_blank" aria-label={`${v.title}, YouTube'da aç`}>{content}</a>;
+ const planned = v.status === "planned";
+ const action = planned ? "Hazırlanıyor" : v.premium ? "Plus dersini aç" : "YouTube'da izle";
+ const content = <><Thumb v={v}/><div className={s.videoBody}><div className={s.videoMeta}><span>{v.branch.toLocaleUpperCase("tr-TR")}</span><span>{v.premium ? "Plus" : "Ücretsiz"} · {planned ? "Planlandı" : "Yayında"}</span></div><h3>{v.title}</h3><div className={s.videoFooter}><span>{action}</span>{!planned && <Arrow diagonal/>}</div></div></>;
+ if (planned) return <article className={`${s.videoCard} ${s.plannedCard}`}>{content}</article>;
+ if (v.premium) return <Link className={s.videoCard} href={`/rota/video/${encodeURIComponent(v.id)}`}>{content}</Link>;
+ return <a className={s.videoCard} href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}`} rel="noopener noreferrer" target="_blank" aria-label={`${v.title}, YouTube'da aç`}>{content}</a>;
 }
 export function VideoLibraryPage({ embedded = false }: { embedded?: boolean }) {
- const [filter, setFilter] = useState<Filter>("Tümü");
- const [access, setAccess] = useState<Access>("Tümü");
- const [query, setQuery] = useState("");
+ const params = useSearchParams();
+ const filter = FILTERS.find(item => item.toLocaleLowerCase("tr-TR") === params.get("brans")) ?? "Tümü";
+ const access: Access = params.get("erisim") === "plus" ? "Plus" : params.get("erisim") === "ucretsiz" ? "Ücretsiz" : "Tümü";
+ const status = params.get("durum") === "planlanan" ? "planned" : "published";
+ const query = params.get("q") ?? "";
  const [visibleCount, setVisibleCount] = useState(9);
+ function updateFilters(changes: Record<string, string>) {
+   const url = new URL(window.location.href);
+   for (const [key, value] of Object.entries(changes)) {
+     if (value) url.searchParams.set(key, value);
+     else url.searchParams.delete(key);
+   }
+   window.history.replaceState(null, "", url);
+   setVisibleCount(9);
+ }
  const normalized = query.toLocaleLowerCase("tr-TR").trim();
- const found = useMemo(() => VIDEOS.filter(v => (filter === "Tümü" || v.branch === filter.toLocaleLowerCase("tr-TR")) && (access === "Tümü" || (access === "Plus" ? v.premium : !v.premium)) && (!normalized || v.title.toLocaleLowerCase("tr-TR").includes(normalized))),[filter,access,normalized]);
- const featured = VIDEOS.find(v => !v.premium) ?? VIDEOS[0];
- const list = (filter === "Tümü" && access === "Tümü" && !query.trim()) ? found.filter(v=>v.id !== featured.id) : found;
+ const found = useMemo(() => VIDEOS.filter(v => v.status === status && (filter === "Tümü" || v.branch === filter.toLocaleLowerCase("tr-TR")) && (access === "Tümü" || (access === "Plus" ? v.premium : !v.premium)) && (!normalized || v.title.toLocaleLowerCase("tr-TR").includes(normalized))),[filter,access,normalized,status]);
+ const freeMatches = found.filter(video => !video.premium && video.status === "published");
+ const featured = freeMatches.find(video => video.id === "9iVC2sHLl24") ?? freeMatches[0];
+ const list = found.filter(video => video !== featured);
  const shown = list.slice(0, visibleCount);
+ const nextCount = Math.min(9, list.length - shown.length);
  return <Shell active="/video-kutuphanesi" embedded={embedded}><div className={s.container}>
-  <section className={s.pageHero}><div><Pill>VIDEO KÜTÜPHANESİ</Pill><h1>İzlemenin ötesinde.<span className={s.gradientText}>Anlayarak ilerle.</span></h1><p>Bilim olimpiyatlarına hazırlık, adım adım çözümler ve proje rehberleri. Bir sonraki konuna buradan başla. Plus bölümündeki henüz çekilmemiş içerikleri de önceden keşfet.</p></div><div className={s.heroSideNote}><span>OL / ARŞİV</span><strong>100+</strong><small>Planlanan konu ve video başlığı</small><span className={s.sideSmall}>{VIDEOS.filter(v => !v.premium).length} ücretsiz video yayında · Plus başlıkları hazırlıkta</span></div><div className={s.mobileCount}><span>✦ 100+ planlanan konu</span><span>▶ {VIDEOS.filter(v=>!v.premium).length} ücretsiz video yayında</span></div></section>
+  <section className={s.pageHero}><div><Pill>VIDEO KÜTÜPHANESİ</Pill><h1>İzlemenin ötesinde.<span className={s.gradientText}>Anlayarak ilerle.</span></h1><p>Bilim olimpiyatlarına hazırlık, adım adım çözümler ve proje rehberleri. Bir sonraki konuna buradan başla. Hazırlanan videoları da katalogda görebilirsin.</p></div><div className={s.heroSideNote}><span>OL / ARŞİV</span><strong>{plannedCount}</strong><small>Planlanan konu ve video başlığı</small><span className={s.sideSmall}>{freeCount} ücretsiz video yayında · {plusCount} Plus videosu yayında</span></div><div className={s.mobileCount}><span>✦ {plannedCount} planlanan konu</span><span>▶ {freeCount} ücretsiz video yayında</span></div></section>
   {featured && <section className={s.featuredArea}><div className={s.featuredTop}><span className={s.overline}>ÖNE ÇIKAN</span><span>Başlamak için bir öneri</span></div><div className={s.featuredVideo}><a href={`https://www.youtube.com/watch?v=${featured.id}`} rel="noopener noreferrer" target="_blank" aria-label="Öne çıkan videoyu YouTube'da aç"><Thumb v={featured} large/></a><div className={s.featuredText}><span className={s.categoryTag}>ÜCRETSİZ İÇERİK</span><h2>{featured.title}</h2><p>Olimpiyat hazırlığında ve bilimsel çalışmalarda sağlam bir başlangıç. Videoyu doğrudan YouTube'da izleyebilirsin.</p><a href={`https://www.youtube.com/watch?v=${featured.id}`} className={s.primaryButton} rel="noopener noreferrer" target="_blank">Hemen izle <Arrow diagonal/></a></div></div></section>}
-  <section className={s.librarySection}><div className={s.libraryHeading}><SectionTitle kicker="YAYINDA & PLANLANAN" title="Arşivi keşfet" body="Ücretsiz videolar yayında. Plus başlıkları ise gelecekte üretilecek içerik planıdır; henüz izlenemez."/><div className={s.searchBox}><span aria-hidden="true">⌕</span><input value={query} onChange={e=>{setQuery(e.target.value);setVisibleCount(9);}} placeholder="Video veya konu ara..." aria-label="Video ara"/></div></div><div className={s.filterRow}><div className={s.chipGroup}>{FILTERS.map(f=><button type="button" key={f} className={`${s.chip} ${filter===f ? s.chipSelected : ""}`} onClick={()=>{setFilter(f);setVisibleCount(9)}}>{f}</button>)}</div><div className={s.chipGroup}>{(["Tümü","Ücretsiz","Plus"] as Access[]).map(f=><button type="button" key={f} className={`${s.chip} ${access===f ? s.chipSelected : ""}`} onClick={()=>{setAccess(f);setVisibleCount(9)}}>{f === "Plus" ? "✦ Plus" : f}</button>)}</div></div>
-  {shown.length ? <div className={s.videoGrid}>{shown.map((v,i)=><VideoCard key={`${v.title}-${i}`} v={v}/>)}</div> : <div className={s.emptyState}><strong>Bu filtrede video bulunamadı.</strong><p>Başka bir branş veya arama terimi deneyebilirsin.</p><button className={s.secondaryButton} type="button" onClick={()=>{setFilter("Tümü");setAccess("Tümü");setQuery("")}}>Filtreleri temizle</button></div>}
-  {list.length > visibleCount && <div className={s.moreWrapper}><button type="button" className={s.secondaryButton} onClick={()=>setVisibleCount(n=>n+9)}>9 başlık daha göster ({Math.min(list.length-visibleCount,9)} / {list.length-visibleCount} kaldı) <Arrow/></button></div>}
-  </section><section className={s.slimCTA}><div><span className={s.overline}>BİR ADIM İLERİ</span><h2>Plus arşiviyle çalışmanı derinleştir.</h2><p>Plus başlıkları içerik yol haritasıdır. Bu videolar henüz kaydedilmedi; yayınlandıklarında erişime açılacaktır.</p></div><Link className={s.primaryButton} href="/fiyatlandirma">Planları gör <Arrow/></Link></section>
+  <section className={s.librarySection}><div className={s.libraryHeading}><SectionTitle kicker="YAYINDA & PLANLANAN" title="Arşivi keşfet" body="Yayındaki videoları izleyebilir, hazırlanan başlıkları inceleyebilirsin."/><div className={s.searchBox}><span aria-hidden="true">⌕</span><input value={query} onChange={e=>{updateFilters({ q: e.target.value });}} placeholder="Video veya konu ara..." aria-label="Video ara"/></div></div><div className={s.filterRow}><div className={s.chipGroup} aria-label="Yayın durumu">{(["published", "planned"] as const).map(value => <button key={value} type="button" aria-pressed={status === value} className={`${s.chip} ${status === value ? s.chipSelected : ""}`} onClick={() => updateFilters({ durum: value === "planned" ? "planlanan" : "" })}>{value === "published" ? "Yayında" : "Planlanan"}</button>)}</div><div className={s.chipGroup}>{FILTERS.map(f=><button type="button" key={f} className={`${s.chip} ${filter===f ? s.chipSelected : ""}`} onClick={()=>{updateFilters({ brans: f === "Tümü" ? "" : f.toLocaleLowerCase("tr-TR") })}}>{f}</button>)}</div><div className={s.chipGroup}>{(["Tümü","Ücretsiz","Plus"] as Access[]).map(f=><button type="button" key={f} className={`${s.chip} ${access===f ? s.chipSelected : ""}`} onClick={()=>{updateFilters({ erisim: f === "Plus" ? "plus" : f === "Ücretsiz" ? "ucretsiz" : "" })}}>{f === "Plus" ? "✦ Plus" : f}</button>)}</div></div>
+  {shown.length ? <div className={s.videoGrid}>{shown.map((v,i)=><VideoCard key={`${v.title}-${i}`} v={v}/>)}</div> : featured ? null : <div className={s.emptyState}><strong>Bu filtrede video bulunamadı.</strong><p>Başka bir branş veya arama terimi deneyebilirsin.</p><button className={s.secondaryButton} type="button" onClick={()=>{updateFilters({ brans: "", erisim: "", q: "", durum: "" })}}>Filtreleri temizle</button></div>}
+  {list.length > visibleCount && <div className={s.moreWrapper}><button type="button" className={s.secondaryButton} onClick={()=>setVisibleCount(n=>n+9)}>{nextCount} başlık daha göster <Arrow/></button></div>}
+  </section><section className={s.slimCTA}><div><span className={s.overline}>BİR ADIM İLERİ</span><h2>Plus arşiviyle çalışmanı derinleştir.</h2><p>Yayında olan Plus dersleri üyelikle açılır. Hazırlanan başlıklar yayınlandığında izlenebilir.</p></div><Link className={s.primaryButton} href="/fiyatlandirma">Planları gör <Arrow/></Link></section>
  </div></Shell>
 }
 
 const PLANS = [
  {key:"free", name:"Free", amount:"0", tag:"Başlangıç", description:"Platformu keşfet ve ücretsiz içeriklerden yararlan.", features:["Seçili ücretsiz videolar", "Açık kaynak içerik önizlemeleri", "Branşları keşfet"], href:"/giris?mode=register&plan=free", action:"Ücretsiz başla"},
- {key:"plus", name:"Plus", amount:"349", tag:"Lansman fiyatı", description:"30 günlük Plus erişimi; otomatik yenilenmez.", features:["Free planındaki tüm içerikler", "Plus video çözüm arşivi", "AI Koç modülü*", "PDF notları ve çalışma kaynakları", "Konu odaklı hazırlık"], href:"/odeme?plan=plus", action:"Plus'a geç"},
+ {key:"plus", name:"Plus", amount:"349", tag:"Lansman fiyatı", description:"30 günlük Plus erişimi; otomatik yenilenmez.", features:["Free planındaki tüm içerikler", plusCount ? `Yayında: ${plusCount} Plus videosu` : "Plus video çözüm arşivi hazırlanıyor", "AI Koç modülü*", "PDF notları ve çalışma kaynakları", "Konu odaklı hazırlık"], href:"/odeme?plan=plus", action:"Plus'a geç"},
  {key:"pro", name:"Pro", amount:"649", tag:"Lansman fiyatı", description:"30 günlük Pro erişimi; otomatik yenilenmez.", features:["Plus planındaki tüm içerikler (AI Koç dahil)", "Laboratuvar modülleri*", "Genişletilmiş platform erişimi*"], href:"/odeme?plan=pro", action:"Pro'ya geç"}
 ] as const;
 const SHOPIER_PRODUCTS = {
